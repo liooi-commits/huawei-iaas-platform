@@ -1,0 +1,81 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: huawei-iaas-platform
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 55MB
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:huawei_iaas_platform}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USER:iaas_user}
+    password: ${MYSQL_PASSWORD:iaas_password_change_me}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 5s
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+jwt:
+  secret: ${JWT_SECRET:replace-with-at-least-32-chars-random-secret-key-2026}
+  expiration-seconds: ${JWT_EXPIRE_SECONDS:7200}
+
+cloud:
+  mode: ${CLOUD_MODE:mock}
+  mock:
+    async-delay-ms: ${CLOUD_MOCK_ASYNC_DELAY_MS:1500}
+    obs-storage-dir: ${CLOUD_MOCK_OBS_STORAGE_DIR:./uploads/mock-obs}
+  huaweicloud:
+    ak: ${HUAWEICLOUD_AK:}
+    sk: ${HUAWEICLOUD_SK:}
+    project-id: ${HUAWEICLOUD_PROJECT_ID:}
+    region: ${HUAWEICLOUD_REGION:cn-north-4}
+    obs-endpoint: ${HUAWEICLOUD_OBS_ENDPOINT:https://obs.cn-north-4.myhuaweicloud.com}
+
+iaas:
+  cache:
+    ecs-list-ttl-seconds: 60
+    ces-metrics-ttl-seconds: 30
+    cloud-catalog-ttl-seconds: 300
+    cloud-pricing-ttl-seconds: 1800
+    cloud-iam-projects-ttl-seconds: 600
+    cloud-bss-balance-ttl-seconds: 300
+  cloud-http:
+    connect-timeout-ms: 5000
+    read-timeout-ms: 15000
+    max-retries: 2
+    retry-base-delay-ms: 300
+  cloud-log:
+    retention-days: 14
+    max-rows: 50000
+    cleanup-cron: "0 30 3 * * ?"
+  cloud-sync:
+    max-pages: 100
+    lock-ttl-seconds: 300
+    task-ttl-seconds: 1800
+    page-size: 100
+  scheduler:
+    auto-shutdown-enabled: true
+    auto-shutdown-cron: "0 0/5 * * * ?"
+    alert-eval-enabled: true
+    alert-eval-cron: "0 0/2 * * * ?"
+    alert-cooldown-seconds: 300
+    lease-reclaim-enabled: true
+    lease-reclaim-cron: "0 0/5 * * * ?"
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html

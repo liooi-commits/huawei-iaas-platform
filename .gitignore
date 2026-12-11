@@ -1,0 +1,46 @@
+# Build outputs
+target/
+dist/
+build/
+out/
+
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# IDE & Editor
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.csv
+
+# Logs & Temp
+*.log
+logs/
+tmp/
+temp/
+
+# Runtime uploads
+backend/uploads/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local docs, backups & test outputs
+*.docx
+*.bak
+*.jtl
+tests/jmeter/out/
+.antigravity/

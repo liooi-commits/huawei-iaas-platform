@@ -1,0 +1,195 @@
+:root {
+  /* KubeDesign Surfaces */
+  --kd-bg-canvas: #eff4f9;
+  --kd-bg-surface: #ffffff;
+  --kd-bg-subtle: #f9fbfd;
+  --kd-bg-hover: #f2f6fa;
+
+  /* KubeDesign Borders */
+  --kd-border: #e3e9ef;
+  --kd-border-strong: #ccd3db;
+
+  /* KubeDesign Brand & Accents */
+  --kd-slate-900: #242e42;
+  --kd-slate-800: #36435c;
+  --kd-slate-700: #4a5974;
+  --kd-green: #55bc8a;
+  --kd-green-dark: #43a375;
+  --kd-green-soft: #eaf7f0;
+  --kd-blue: #3385b0;
+  --kd-blue-soft: #eaf3f9;
+  --kd-amber: #f5a623;
+  --kd-amber-soft: #fef6e6;
+  --kd-red: #ca2621;
+  --kd-red-soft: #fdecec;
+
+  /* KubeDesign Text */
+  --kd-text-primary: #242e42;
+  --kd-text-secondary: #5f708a;
+  --kd-text-muted: #79879c;
+
+  /* KubeDesign Shadows */
+  --kd-shadow-card: 0 4px 8px 0 rgba(36, 46, 66, 0.06);
+  --kd-shadow-hover: 0 6px 16px 0 rgba(36, 46, 66, 0.1);
+
+  /* Element Plus Design Token Overrides */
+  --el-color-primary: #242e42;
+  --el-color-primary-rgb: 36, 46, 66;
+  --el-color-primary-light-3: #3d4c68;
+  --el-color-primary-light-5: #66758f;
+  --el-color-primary-light-7: #9aa6b8;
+  --el-color-primary-light-9: #eff4f9;
+  --el-color-primary-dark-2: #181f2e;
+  --el-color-success: #55bc8a;
+  --el-color-success-rgb: 85, 188, 138;
+  --el-color-warning: #f5a623;
+  --el-color-danger: #ca2621;
+  --el-bg-color-page: #eff4f9;
+  --el-border-color-lighter: #e3e9ef;
+  --el-text-color-primary: #242e42;
+  --el-text-color-regular: #4a5974;
+}
+
+html,
+body,
+#app {
+  background-color: var(--kd-bg-canvas, #eff4f9);
+  color: var(--kd-text-primary, #242e42);
+}
+
+/* Pill-rounded action buttons */
+.el-button:not(.is-circle):not(.is-link):not(.is-text) {
+  border-radius: 100px;
+  font-weight: 500;
+}
+
+/* Crisp cards */
+.el-card {
+  border-radius: 4px;
+  border: 1px solid var(--kd-border);
+  box-shadow: var(--kd-shadow-card);
+  background-color: var(--kd-bg-surface);
+}
+
+.el-card__header {
+  border-bottom: 1px solid var(--kd-border);
+  padding: 14px 20px;
+  font-weight: 600;
+  color: var(--kd-text-primary);
+}
+
+/* Clean borderless-vertical tables */
+.el-table {
+  --el-table-border-color: var(--kd-border);
+  --el-table-row-hover-bg-color: #f4f8fb;
+  --el-table-header-bg-color: var(--kd-bg-subtle);
+}
+
+.el-table th.el-table__cell {
+  background-color: var(--kd-bg-subtle);
+  color: var(--kd-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--kd-border);
+}
+
+.el-table td.el-table__cell {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--kd-border);
+}
+
+.el-table--border .el-table__inner-wrapper::after,
+.el-table--border::before,
+.el-table--border::after,
+.el-table--border .el-table__cell {
+  border-right: none;
+}
+
+/* Dialogs & Drawers */
+.el-dialog {
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--kd-border);
+}
+
+.el-dialog__header,
+.el-drawer__header {
+  margin-right: 0;
+  margin-bottom: 0;
+  padding: 16px 20px;
+  background-color: var(--kd-bg-subtle);
+  border-bottom: 1px solid var(--kd-border);
+}
+
+.el-dialog__title,
+.el-drawer__title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--kd-text-primary);
+}
+
+.el-dialog__body {
+  padding: 20px;
+}
+
+/* Utility Primitives */
+.kd-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.kd-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.kd-dot-running {
+  background-color: var(--kd-green);
+  box-shadow: 0 0 0 0 rgba(85, 188, 138, 0.55);
+  animation: kd-pulse 2s infinite;
+}
+
+.kd-dot-amber {
+  background-color: var(--kd-amber);
+}
+
+.kd-dot-danger {
+  background-color: var(--kd-red);
+}
+
+.kd-dot-muted {
+  background-color: var(--kd-text-muted);
+}
+
+@keyframes kd-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(85, 188, 138, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(85, 188, 138, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(85, 188, 138, 0);
+  }
+}
+
+.kd-section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--kd-text-primary);
+  letter-spacing: 0.01em;
+}
+
+.kd-pill-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 100px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}

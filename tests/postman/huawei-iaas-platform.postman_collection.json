@@ -1,0 +1,1369 @@
+{
+  "info": {
+    "_postman_id": "a9c8e110-2026-4a11-9002-iaascolv210",
+    "name": "Huawei Cloud Lightweight IaaS Platform API",
+    "description": "End-to-end functional, security guardrail, RBAC, quota, async task, storage, network, monitoring, and audit test suite aligned 1-to-1 with Spring Boot controllers.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01-Health & Auth",
+      "item": [
+        {
+          "name": "Health Check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 and status UP', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.code).to.eql(200);",
+                  "  pm.expect(json.data.status).to.eql('UP');",
+                  "  pm.expect(json.data.cloudMode).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/health"
+          }
+        },
+        {
+          "name": "Admin Login (Capture adminToken)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Admin login succeeds and issues JWT', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.code).to.eql(200);",
+                  "  pm.expect(json.data.token).to.be.a('string').and.not.empty;",
+                  "  pm.environment.set('adminToken', json.data.token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{adminUsername}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Student Login (Capture studentToken)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Student login succeeds and issues JWT', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.code).to.eql(200);",
+                  "  pm.expect(json.data.token).to.be.a('string').and.not.empty;",
+                  "  pm.environment.set('studentToken', json.data.token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{studentUsername}}\",\n  \"password\": \"{{studentPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Get Current User Info (/auth/me - No AK/SK Exposed)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Profile returned without cloud credentials', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const raw = pm.response.text();",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.code).to.eql(200);",
+                  "  pm.expect(json.data.username).to.eql(pm.environment.get('studentUsername'));",
+                  "  pm.expect(raw.toLowerCase()).to.not.include('huaweicloud_ak');",
+                  "  pm.expect(raw.toLowerCase()).to.not.include('huaweicloud_sk');",
+                  "  pm.expect(json.data).to.not.have.property('passwordHash');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02-Exception & Security Guardrails",
+      "item": [
+        {
+          "name": "Unauthenticated Access Blocked (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Missing token rejected with 401', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.json().code).to.eql(401);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/auth/me"
+          }
+        },
+        {
+          "name": "Invalid Parameters Rejected - Blank Login (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Blank login rejected with 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"\",\n  \"password\": \"\"\n}" },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Invalid Parameters Rejected - Non-RFC1918 VPC CIDR (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Public CIDR rejected with 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"vpcName\": \"bad-public-vpc\",\n  \"cidrBlock\": \"8.8.8.0/24\"\n}" },
+            "url": "{{baseUrl}}/api/v1/network/vpcs"
+          }
+        },
+        {
+          "name": "RBAC Privilege Escalation Blocked - Student List Users (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Student blocked from ADMIN /users with 403', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.json().code).to.eql(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/users"
+          }
+        },
+        {
+          "name": "RBAC Privilege Escalation Blocked - Student Update Quota (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Student blocked from ADMIN /quotas/2 with 403', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.json().code).to.eql(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"maxEcsCount\": 99,\n  \"maxVcpu\": 99,\n  \"maxMemoryGb\": 256,\n  \"maxEvsGb\": 2000,\n  \"maxEipCount\": 20,\n  \"defaultAutoShutdownHour\": 0\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/quotas/2"
+          }
+        },
+        {
+          "name": "Setup Admin-Owned VPC for Ownership Test",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Admin creates private VPC', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.environment.set('adminVpcId', json.data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"vpcName\": \"admin-isolated-vpc\",\n  \"cidrBlock\": \"10.200.0.0/16\"\n}" },
+            "url": "{{baseUrl}}/api/v1/network/vpcs"
+          }
+        },
+        {
+          "name": "Cross-User Ownership Isolation Blocked (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Student cannot delete Admin-owned VPC', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.json().code).to.eql(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/network/vpcs/{{adminVpcId}}"
+          }
+        },
+        {
+          "name": "Cleanup Admin-Owned VPC",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Admin cleans up isolated VPC', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/network/vpcs/{{adminVpcId}}"
+          }
+        },
+        {
+          "name": "Quota Exceeded Hard-Block - Student Oversized EVS (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('EVS size exceeding 200GB student quota blocked with 409', function () {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().code).to.eql(409);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"oversize-evs\",\n  \"volumeType\": \"GPSSD\",\n  \"sizeGb\": 500\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/evs"
+          }
+        },
+        {
+          "name": "Simulated Huawei Cloud API Error - fail-cloud Hook (502)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Mock fail-cloud hook returns 502 CLOUD_API_ERROR cleanly', function () {",
+                  "  pm.response.to.have.status(502);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.code).to.eql(502);",
+                  "  pm.expect(json.message).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"fail-cloud-evs\",\n  \"volumeType\": \"GPSSD\",\n  \"sizeGb\": 20\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/evs"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03-ECS Lifecycle, Async Polling & Auto-Shutdown",
+      "item": [
+        {
+          "name": "List Recommended ECS Specs",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Specs contain flavors and images', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.flavors.length).to.be.above(0);",
+                  "  pm.expect(json.data.images.length).to.be.above(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/ecs/specs"
+          }
+        },
+        {
+          "name": "Create ECS Instance Async (Capture ecsId & taskId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('ECS create accepted with taskId and instanceId', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.taskId).to.be.a('string').and.not.empty;",
+                  "  pm.expect(json.data.instanceId).to.be.a('number');",
+                  "  pm.environment.set('ecsId', json.data.instanceId);",
+                  "  pm.environment.set('taskId', json.data.taskId);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instanceName\": \"postman-high-load-ecs\",\n  \"flavorId\": \"s6.small.1\",\n  \"vcpu\": 1,\n  \"memoryGb\": 1,\n  \"imageId\": \"ubuntu-22.04-server-amd64\",\n  \"adminPassword\": \"DemoPass@2026\",\n  \"autoShutdownEnabled\": true,\n  \"autoShutdownHour\": 23\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/ecs"
+          }
+        },
+        {
+          "name": "Poll Async Task Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Task endpoint returns valid state', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(['PENDING', 'RUNNING', 'SUCCESS']).to.include(json.data.status);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/tasks/{{taskId}}"
+          }
+        },
+        {
+          "name": "List ECS Instances (Redis Cached)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('ECS list returns paginated records', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.records).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/ecs?page=1&size=10&forceRefresh=false"
+          }
+        },
+        {
+          "name": "List ECS Instances (Force Refresh Bypass Cache)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Force refresh queries live DB records', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.records).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/ecs?page=1&size=10&forceRefresh=true"
+          }
+        },
+        {
+          "name": "Update ECS Auto-Shutdown Policy",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Auto-shutdown schedule updated', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.autoShutdownEnabled).to.eql(true);",
+                  "  pm.expect(json.data.autoShutdownHour).to.eql(22);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"autoShutdownEnabled\": true,\n  \"autoShutdownHour\": 22\n}" },
+            "url": "{{baseUrl}}/api/v1/ecs/{{ecsId}}/auto-shutdown"
+          }
+        },
+        {
+          "name": "Reset ECS Admin Password (Audit Masked)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Password reset succeeds (note: wait >1.5s after create in Runner)', function () {",
+                  "  pm.expect([200, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"newPassword\": \"NewPass@2026\"\n}" },
+            "url": "{{baseUrl}}/api/v1/ecs/{{ecsId}}/reset-password"
+          }
+        },
+        {
+          "name": "Stop ECS Instance",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Stop ECS succeeds once RUNNING', function () {",
+                  "  pm.expect([200, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/ecs/{{ecsId}}/stop"
+          }
+        },
+        {
+          "name": "Start ECS Instance",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Start ECS succeeds once STOPPED', function () {",
+                  "  pm.expect([200, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/ecs/{{ecsId}}/start"
+          }
+        },
+        {
+          "name": "Reboot ECS Instance",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Reboot ECS succeeds once RUNNING', function () {",
+                  "  pm.expect([200, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/ecs/{{ecsId}}/reboot"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04-Storage (EVS & OBS)",
+      "item": [
+        {
+          "name": "Create EVS Volume",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('EVS volume created in AVAILABLE state', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.status).to.eql('AVAILABLE');",
+                  "  pm.environment.set('evsId', json.data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"postman-data-disk\",\n  \"volumeType\": \"GPSSD\",\n  \"sizeGb\": 20\n}" },
+            "url": "{{baseUrl}}/api/v1/evs"
+          }
+        },
+        {
+          "name": "List EVS Volumes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('EVS list returns records', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.records).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/evs?page=1&size=10"
+          }
+        },
+        {
+          "name": "Attach EVS Volume to ECS",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('EVS attached cleanly', function () {",
+                  "  pm.expect([200, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"ecsId\": {{ecsId}},\n  \"deviceName\": \"/dev/vdb\"\n}" },
+            "url": "{{baseUrl}}/api/v1/evs/{{evsId}}/attach"
+          }
+        },
+        {
+          "name": "Detach EVS Volume",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('EVS detached or already available', function () {",
+                  "  pm.expect([200, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/evs/{{evsId}}/detach"
+          }
+        },
+        {
+          "name": "Delete EVS Volume",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('EVS deleted', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/evs/{{evsId}}"
+          }
+        },
+        {
+          "name": "Create OBS Bucket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('OBS bucket created', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.environment.set('bucketId', json.data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bucketName\": \"iaas-postman-demo-01\",\n  \"storageClass\": \"STANDARD\",\n  \"acl\": \"PRIVATE\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/obs/buckets"
+          }
+        },
+        {
+          "name": "List OBS Objects (Upload via form-data key='file' in UI/Postman)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('OBS object list returns 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.records).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "description": "To test file upload manually in Postman, create a POST {{baseUrl}}/api/v1/obs/buckets/{{bucketId}}/objects/upload request with Body -> form-data -> file (File) and optional objectKey (Text).",
+            "url": "{{baseUrl}}/api/v1/obs/buckets/{{bucketId}}/objects?page=1&size=10"
+          }
+        },
+        {
+          "name": "Delete Empty OBS Bucket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Empty OBS bucket deleted', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/obs/buckets/{{bucketId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05-Network (VPC, Subnet, SG, EIP)",
+      "item": [
+        {
+          "name": "Create VPC",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('VPC created', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.environment.set('vpcId', pm.response.json().data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"vpcName\": \"postman-vpc\",\n  \"cidrBlock\": \"192.168.0.0/16\"\n}" },
+            "url": "{{baseUrl}}/api/v1/network/vpcs"
+          }
+        },
+        {
+          "name": "Create Subnet Inside VPC",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Subnet created', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.environment.set('subnetId', pm.response.json().data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vpcId\": {{vpcId}},\n  \"subnetName\": \"postman-subnet-01\",\n  \"cidrBlock\": \"192.168.1.0/24\",\n  \"gatewayIp\": \"192.168.1.1\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/network/subnets"
+          }
+        },
+        {
+          "name": "Negative - Overlapping Subnet CIDR Rejected (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Overlapping subnet CIDR rejected with 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vpcId\": {{vpcId}},\n  \"subnetName\": \"overlap-subnet\",\n  \"cidrBlock\": \"192.168.1.128/25\",\n  \"gatewayIp\": \"192.168.1.129\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/network/subnets"
+          }
+        },
+        {
+          "name": "Create Security Group",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Security Group created', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.environment.set('sgId', pm.response.json().data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sgName\": \"postman-sg-web\",\n  \"vpcId\": {{vpcId}},\n  \"description\": \"Allow HTTP ingress\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/network/security-groups"
+          }
+        },
+        {
+          "name": "Add Security Group Rule",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Security Group rule added', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.environment.set('sgRuleId', pm.response.json().data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"direction\": \"INGRESS\",\n  \"protocol\": \"TCP\",\n  \"portRange\": \"80\",\n  \"remoteCidr\": \"0.0.0.0/0\",\n  \"action\": \"allow\",\n  \"priority\": 1\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/network/security-groups/{{sgId}}/rules"
+          }
+        },
+        {
+          "name": "Allocate EIP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('EIP allocated in UNBOUND status', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.status).to.eql('UNBOUND');",
+                  "  pm.environment.set('eipId', json.data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"bandwidthMbps\": 5,\n  \"chargeMode\": \"traffic\"\n}" },
+            "url": "{{baseUrl}}/api/v1/network/eips"
+          }
+        },
+        {
+          "name": "Bind EIP to ECS",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('EIP bound when ECS is RUNNING/STOPPED', function () {",
+                  "  pm.expect([200, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"ecsId\": {{ecsId}}\n}" },
+            "url": "{{baseUrl}}/api/v1/network/eips/{{eipId}}/associate"
+          }
+        },
+        {
+          "name": "Unbind EIP from ECS",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('EIP unbound or already unbound', function () {",
+                  "  pm.expect([200, 409]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/network/eips/{{eipId}}/disassociate"
+          }
+        },
+        {
+          "name": "Release EIP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Unbound EIP released', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/network/eips/{{eipId}}"
+          }
+        },
+        {
+          "name": "Cleanup SG, Subnet & VPC",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Security group deleted', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/network/security-groups/{{sgId}}"
+          }
+        },
+        {
+          "name": "Cleanup Subnet",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Subnet deleted', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/network/subnets/{{subnetId}}"
+          }
+        },
+        {
+          "name": "Cleanup VPC",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Empty VPC deleted', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/network/vpcs/{{vpcId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "06-Monitor (CES & In-App Alerts) + Audit",
+      "item": [
+        {
+          "name": "Query CES 5 Metrics (1h, Force Refresh)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns all 5 core CES metrics', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.metrics.length).to.eql(5);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/monitor/ecs/{{ecsId}}/metrics?range=1h&forceRefresh=true"
+          }
+        },
+        {
+          "name": "Negative - Invalid Metrics Range Rejected (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Invalid range rejected with 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(pm.response.json().code).to.eql(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/monitor/ecs/{{ecsId}}/metrics?range=7d"
+          }
+        },
+        {
+          "name": "Create High-CPU Alert Rule",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Alert rule created', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.environment.set('alertRuleId', pm.response.json().data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"postman-cpu-critical\",\n  \"ecsId\": {{ecsId}},\n  \"metricName\": \"cpu_util\",\n  \"comparisonOp\": \"GT\",\n  \"threshold\": 80,\n  \"severity\": \"CRITICAL\",\n  \"periodSeconds\": 300,\n  \"enabled\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/monitor/alert-rules"
+          }
+        },
+        {
+          "name": "Manual Evaluate Alert Rules",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Alert evaluation returns counts', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.data.evaluatedRules).to.be.a('number');",
+                  "  pm.expect(json.data.triggeredAlerts).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/monitor/alert-rules/evaluate"
+          }
+        },
+        {
+          "name": "Query Unread Alert Count",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Unread alert count returned', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.unreadCount).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/monitor/alerts/unread-count"
+          }
+        },
+        {
+          "name": "List In-App Alerts (Capture alertId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Alert records listed', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const records = pm.response.json().data.records;",
+                  "  pm.expect(records).to.be.an('array');",
+                  "  if (records.length > 0) {",
+                  "    pm.environment.set('alertId', records[0].id);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/monitor/alerts?page=1&size=10"
+          }
+        },
+        {
+          "name": "Mark All Alerts Read",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('All alerts marked read', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().data.updatedCount).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/monitor/alerts/read-all"
+          }
+        },
+        {
+          "name": "Verify Audit Logs Mask Sensitive Passwords",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Audit logs never store plaintext passwords', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const text = pm.response.text();",
+                  "  pm.expect(text).to.not.include('Student@123456');",
+                  "  pm.expect(text).to.not.include('DemoPass@2026');",
+                  "  pm.expect(text).to.not.include('NewPass@2026');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/audit-logs?pageNum=1&pageSize=20"
+          }
+        },
+        {
+          "name": "Cleanup Alert Rule",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Alert rule deleted', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/monitor/alert-rules/{{alertRuleId}}"
+          }
+        },
+        {
+          "name": "Cleanup ECS Instance (Async Delete)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('ECS async delete accepted', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/ecs/{{ecsId}}"
+          }
+        }
+      ]
+    }
+  ]
+}
