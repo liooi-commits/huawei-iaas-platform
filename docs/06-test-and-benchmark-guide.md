@@ -9,7 +9,7 @@
 在代码仓库本地无需启动 MySQL、Redis 或华为云网络即可执行：
 
 ```powershell
-# 后端全量测试（102 个用例，覆盖 JWT/RBAC、配额防超支、自定义规格/动态 AZ 与 IMS 镜像目录、永久与快捷续期租约、密钥对/网络装配/SSH与Web VNC控制台/防误删/Cloud-Init、安全组风险与模板/标签与批量编排/全景概览/状态漂移同步/6服务连通性诊断/存量资源一键纳管/OBS预签名外链、EVS/OBS、CIDR/EIP、CES/模拟压测/告警冷却、BSS按需实时询价与透明降级/成本拓扑与配额审批、审计脱敏）
+# 后端全量测试（182 个用例：Phase 1–13 基线 157 个 + P0/P1 安全与并发回归 25 个，覆盖 JWT/RBAC、会话失效与登录限流、OBS 预签名隔离、配额并发锁与补偿、审计脱敏、自定义规格/动态 AZ 与 IMS 镜像目录、永久与快捷续期租约、密钥对/网络装配/SSH与Web VNC控制台/防误删/Cloud-Init、安全组风险与模板/标签与批量编排/全景概览/状态漂移同步/6服务连通性诊断/存量资源一键纳管、EVS/OBS/快照/私有镜像、CIDR/EIP、CES/模拟压测/告警闭环、BSS按需实时询价/FinOps与SecOps治理）
 if (-not $env:JAVA_HOME) {
   $env:JAVA_HOME = Split-Path (Split-Path (Get-Command java).Source -Parent) -Parent
 }
@@ -44,7 +44,7 @@ pnpm run build
 | | E-06 | `POST /api/v1/evs`（`name: "fail-cloud-evs"`） | 模拟云厂商 API 故障，返回 HTTP `502` 与友好错误信息 |
 | **03-ECS Lifecycle** | C-01 ~ C-06 | `/api/v1/ecs/**` & `/api/v1/tasks/{taskId}` | 规格查询、异步创建与任务轮询、Redis 缓存读取与 `forceRefresh`、自动关机设置、改密、启停重启 |
 | **04-Storage** | S-01 ~ S-04 | `/api/v1/evs/**` & `/api/v1/obs/**` | EVS 创建/挂载/卸载/删除；OBS 建桶/列举对象/删空桶（另附 Postman `form-data` 文件上传说明） |
-| **05-Network** | N-01 ~ N-06 | `/api/v1/network/**` | VPC/子网创建、子网 CIDR 重叠拦截 (`400`)、安全组与规则增删、EIP 申请/绑定/解绑/释放 |
+| **05-Network** | N-01 ~ N-06 | `/api/v1/network/**` | VPC/子网创建、子网 CIDR 重叠拦截 (`409`)、安全组与规则增删、EIP 申请/绑定/解绑/释放 |
 | **06-Monitor & Audit** | M-01 ~ M-05 | `/api/v1/monitor/**` & `/api/v1/audit-logs` | 5 项 CES 指标查询、非法时间范围 (`400`)、告警规则触发评估、未读数与全部已读、审计日志明文密码零泄露校验 |
 
 > **Runner 运行提示**：因 `CLOUD_MOCK_ASYNC_DELAY_MS` 默认为 `1500` ms，使用 Postman Collection Runner 全自动顺序执行时，建议将请求间隔 **Delay** 设为 `1800` ms，以确保异步创建完成且状态转为 `RUNNING` 后再执行挂载、绑定与关机操作。

@@ -1,10 +1,14 @@
 package com.biyelunwen.iaas.audit;
 
 import com.biyelunwen.iaas.common.BusinessException;
+import com.biyelunwen.iaas.common.Result;
+import com.biyelunwen.iaas.config.IaasProperties;
 import com.biyelunwen.iaas.entity.SysAuditLog;
 import com.biyelunwen.iaas.mapper.SysAuditLogMapper;
+import com.biyelunwen.iaas.security.ClientIpResolver;
 import com.biyelunwen.iaas.security.UserContextHolder;
 import com.biyelunwen.iaas.security.UserSession;
+import com.biyelunwen.iaas.vo.LoginVO;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -12,11 +16,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.validation.BindingResult;
@@ -25,8 +29,12 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,7 +44,6 @@ import java.util.regex.Pattern;
 @Slf4j
 @Aspect
 @Component
-@RequiredArgsConstructor
 public class AuditLogAspect {
 
     private static final int MAX_PARAMS_LEN = 2000;
@@ -48,6 +55,20 @@ public class AuditLogAspect {
 
     private final SysAuditLogMapper sysAuditLogMapper;
     private final ObjectMapper objectMapper;
+    private final IaasProperties iaasProperties;
+
+    public AuditLogAspect(SysAuditLogMapper sysAuditLogMapper, ObjectMapper objectMapper) {
+        this(sysAuditLogMapper, objectMapper, null);
+    }
+
+    @Autowired
+    public AuditLogAspect(SysAuditLogMapper sysAuditLogMapper,
+                          ObjectMapper objectMapper,
+                          @Autowired(required = false) IaasProperties iaasProperties) {
+        this.sysAuditLogMapper = sysAuditLogMapper;
+        this.objectMapper = objectMapper;
+        this.iaasProperties = iaasProperties;
+    }
 
     @Around("@annotation(auditLog)")
     public Object around(ProceedingJoinPoint joinPoint, AuditLog auditLog) throws Throwable {
@@ -58,9 +79,11 @@ public class AuditLogAspect {
         String status = "SUCCESS";
         int responseCode = 200;
         String errorMsg = null;
+        Object result = null;
 
         try {
-            return joinPoint.proceed();
+            result = joinPoint.proceed();
+            return result;
         } catch (Throwable ex) {
             status = "FAIL";
             responseCode = ex instanceof BusinessException be ? be.getCode() : 500;
@@ -84,7 +107,13 @@ public class AuditLogAspect {
                 record.setUserId(actor.getUserId());
                 record.setUsername(actor.getUsername());
             } else {
-                record.setUsername(extractUsernameFallback(joinPoint.getArgs()));
+                LoginVO loginVO = extractLoginVo(result);
+                if (loginVO != null && loginVO.getUserInfo() != null) {
+                    record.setUserId(loginVO.getUserInfo().getId());
+                    record.setUsername(loginVO.getUserInfo().getUsername());
+                } else {
+                    record.setUsername(extractUsernameFallback(joinPoint.getArgs()));
+                }
             }
 
             if (request != null) {
@@ -158,9 +187,12 @@ public class AuditLogAspect {
                 JsonNode value = entry.getValue();
                 if (isSensitiveKey(fieldName)) {
                     objectNode.set(fieldName, TextNode.valueOf("***"));
-                } else if ("userData".equalsIgnoreCase(fieldName) && value != null && value.isTextual()
-                        && value.asText().length() > 120) {
-                    objectNode.set(fieldName, TextNode.valueOf("[userData length=" + value.asText().length() + "]"));
+                } else if (("userData".equalsIgnoreCase(fieldName) || "user_data".equalsIgnoreCase(fieldName))
+                        && value != null && value.isTextual()) {
+                    String raw = value.asText();
+                    objectNode.set(fieldName, TextNode.valueOf(
+                            "[userData redacted, length=" + raw.length() + ", sha256=" + sha256Prefix12(raw) + "]"
+                    ));
                 } else {
                     maskSensitiveNodes(value);
                 }
@@ -207,15 +239,30 @@ public class AuditLogAspect {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (StringUtils.hasText(forwarded)) {
-            return forwarded.split(",")[0].trim();
+        boolean trustProxy = iaasProperties != null
+                && iaasProperties.getSecurity() != null
+                && iaasProperties.getSecurity().isTrustProxyHeaders();
+        return ClientIpResolver.resolve(request, trustProxy);
+    }
+
+    private LoginVO extractLoginVo(Object result) {
+        if (result instanceof LoginVO vo) {
+            return vo;
         }
-        String realIp = request.getHeader("X-Real-IP");
-        if (StringUtils.hasText(realIp)) {
-            return realIp.trim();
+        if (result instanceof Result<?> wrapper && wrapper.getData() instanceof LoginVO vo) {
+            return vo;
         }
-        return request.getRemoteAddr();
+        return null;
+    }
+
+    private String sha256Prefix12(String text) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest).substring(0, 12);
+        } catch (NoSuchAlgorithmException ex) {
+            return "unavailable";
+        }
     }
 
     private String truncate(String text, int maxLength) {

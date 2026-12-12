@@ -21,6 +21,8 @@ import com.biyelunwen.iaas.security.UserContextHolder;
 import com.biyelunwen.iaas.security.UserSession;
 import com.biyelunwen.iaas.vo.EipVO;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -30,11 +32,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
-@RequiredArgsConstructor
 public class EipService {
 
     private static final Set<String> BINDABLE_ECS_STATUSES = Set.of("RUNNING", "STOPPED");
@@ -46,8 +47,37 @@ public class EipService {
     private final CloudNetworkClient cloudNetworkClient;
     private final EcsCacheService ecsCacheService;
     private final CloudProperties cloudProperties;
+    private final UserQuotaLockManager userQuotaLockManager;
 
-    private final ConcurrentHashMap<Long, Object> userQuotaLocks = new ConcurrentHashMap<>();
+    public EipService(CloudEipMapper cloudEipMapper,
+                      CloudEcsInstanceMapper cloudEcsInstanceMapper,
+                      UserQuotaMapper userQuotaMapper,
+                      SysUserMapper sysUserMapper,
+                      CloudNetworkClient cloudNetworkClient,
+                      EcsCacheService ecsCacheService,
+                      CloudProperties cloudProperties) {
+        this(cloudEipMapper, cloudEcsInstanceMapper, userQuotaMapper, sysUserMapper,
+                cloudNetworkClient, ecsCacheService, cloudProperties, null);
+    }
+
+    @Autowired
+    public EipService(CloudEipMapper cloudEipMapper,
+                      CloudEcsInstanceMapper cloudEcsInstanceMapper,
+                      UserQuotaMapper userQuotaMapper,
+                      SysUserMapper sysUserMapper,
+                      CloudNetworkClient cloudNetworkClient,
+                      EcsCacheService ecsCacheService,
+                      CloudProperties cloudProperties,
+                      @Autowired(required = false) UserQuotaLockManager userQuotaLockManager) {
+        this.cloudEipMapper = cloudEipMapper;
+        this.cloudEcsInstanceMapper = cloudEcsInstanceMapper;
+        this.userQuotaMapper = userQuotaMapper;
+        this.sysUserMapper = sysUserMapper;
+        this.cloudNetworkClient = cloudNetworkClient;
+        this.ecsCacheService = ecsCacheService;
+        this.cloudProperties = cloudProperties;
+        this.userQuotaLockManager = userQuotaLockManager != null ? userQuotaLockManager : new UserQuotaLockManager();
+    }
 
     public PageResult<EipVO> listEips(long page, long size, String keyword, String status) {
         UserSession currentUser = UserContextHolder.requireCurrentUser();
@@ -85,13 +115,13 @@ public class EipService {
         return new PageResult<>(records, dbPage.getTotal(), dbPage.getCurrent(), dbPage.getSize());
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public EipVO allocateEip(EipAllocateRequest request) {
         UserSession currentUser = UserContextHolder.requireCurrentUser();
         Long userId = currentUser.getUserId();
-        Object lock = userQuotaLocks.computeIfAbsent(userId, k -> new Object());
 
-        synchronized (lock) {
-            UserQuota quota = resolveQuotaOrDefault(userId);
+        return userQuotaLockManager.executeWithUserLock(userId, () -> {
+            UserQuota quota = resolveQuotaForUpdate(userId);
             Long activeCount = cloudEipMapper.selectCount(
                     new LambdaQueryWrapper<CloudEip>()
                             .eq(CloudEip::getUserId, userId)
@@ -124,10 +154,20 @@ public class EipService {
             eip.setStatus("UNBOUND");
             eip.setCreatedAt(now);
             eip.setUpdatedAt(now);
-            cloudEipMapper.insert(eip);
+            try {
+                cloudEipMapper.insert(eip);
+            } catch (Exception ex) {
+                try {
+                    cloudNetworkClient.releaseEip(outcome.cloudEipId());
+                } catch (Exception releaseEx) {
+                    log.warn("Compensating releaseEip failed for cloudEipId={}: {}",
+                            outcome.cloudEipId(), releaseEx.getMessage());
+                }
+                throw ex;
+            }
 
             return toVO(eip, currentUser.getUsername(), null, null);
-        }
+        });
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -232,10 +272,13 @@ public class EipService {
         return eip;
     }
 
-    private UserQuota resolveQuotaOrDefault(Long userId) {
-        UserQuota quota = userQuotaMapper.selectOne(
-                new LambdaQueryWrapper<UserQuota>().eq(UserQuota::getUserId, userId)
-        );
+    private UserQuota resolveQuotaForUpdate(Long userId) {
+        UserQuota quota = userQuotaMapper.selectByUserIdForUpdate(userId);
+        if (quota == null) {
+            quota = userQuotaMapper.selectOne(
+                    new LambdaQueryWrapper<UserQuota>().eq(UserQuota::getUserId, userId)
+            );
+        }
         if (quota != null) {
             return quota;
         }

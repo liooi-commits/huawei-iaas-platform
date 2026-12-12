@@ -2,10 +2,12 @@ package com.biyelunwen.iaas.config;
 
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
+@ConditionalOnExpression("'true'.equalsIgnoreCase('${iaas.swagger.enabled:false}') and 'mock'.equalsIgnoreCase('${cloud.mode:mock}')")
 public class OpenApiConfig {
 
     @Bean

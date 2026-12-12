@@ -879,16 +879,16 @@
           }
         },
         {
-          "name": "Negative - Overlapping Subnet CIDR Rejected (400)",
+          "name": "Negative - Overlapping Subnet CIDR Rejected (409)",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Overlapping subnet CIDR rejected with 400', function () {",
-                  "  pm.response.to.have.status(400);",
-                  "  pm.expect(pm.response.json().code).to.eql(400);",
+                  "pm.test('Overlapping subnet CIDR rejected with 409', function () {",
+                  "  pm.response.to.have.status(409);",
+                  "  pm.expect(pm.response.json().code).to.eql(409);",
                   "});"
                 ]
               }

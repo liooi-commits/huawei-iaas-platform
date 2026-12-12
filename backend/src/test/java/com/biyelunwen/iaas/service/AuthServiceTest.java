@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -56,6 +57,8 @@ class AuthServiceTest {
     private StringRedisTemplate stringRedisTemplate;
     @Mock
     private ValueOperations<String, String> valueOperations;
+    @Mock
+    private SetOperations<String, String> setOperations;
 
     private BCryptPasswordEncoder passwordEncoder;
     private JwtProperties jwtProperties;
@@ -118,6 +121,7 @@ class AuthServiceTest {
         when(sysRoleMapper.selectById(1L)).thenReturn(role);
         when(sysPermissionMapper.selectPermCodesByRoleId(1L)).thenReturn(List.of("sys:user:manage"));
         when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(stringRedisTemplate.opsForSet()).thenReturn(setOperations);
         when(quotaService.getQuotaUsage(1L, "admin", "平台管理员"))
                 .thenReturn(QuotaUsageVO.builder().userId(1L).maxEcsCount(20).build());
 
@@ -138,6 +142,8 @@ class AuthServiceTest {
                 eq(7200L),
                 eq(TimeUnit.SECONDS)
         );
+        verify(setOperations).add(AuthInterceptor.USER_TOKENS_REDIS_PREFIX + "1", claims.getId());
+        verify(stringRedisTemplate).expire(AuthInterceptor.USER_TOKENS_REDIS_PREFIX + "1", 7200L, TimeUnit.SECONDS);
     }
 
     @Test
@@ -162,6 +168,7 @@ class AuthServiceTest {
 
     @Test
     void logoutDeletesRedisSessionKey() {
+        when(stringRedisTemplate.opsForSet()).thenReturn(setOperations);
         UserContextHolder.set(UserSession.builder()
                 .jti("jti-123")
                 .userId(1L)
@@ -172,5 +179,6 @@ class AuthServiceTest {
         authService.logout();
 
         verify(stringRedisTemplate).delete(AuthInterceptor.TOKEN_REDIS_PREFIX + "jti-123");
+        verify(setOperations).remove(AuthInterceptor.USER_TOKENS_REDIS_PREFIX + "1", "jti-123");
     }
 }

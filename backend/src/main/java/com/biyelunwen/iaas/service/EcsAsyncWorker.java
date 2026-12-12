@@ -1,11 +1,14 @@
 package com.biyelunwen.iaas.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.biyelunwen.iaas.cloud.CloudEcsClient;
 import com.biyelunwen.iaas.cloud.CloudNetworkClient;
 import com.biyelunwen.iaas.entity.CloudEcsInstance;
 import com.biyelunwen.iaas.entity.CloudEip;
+import com.biyelunwen.iaas.entity.UserQuota;
 import com.biyelunwen.iaas.mapper.CloudEcsInstanceMapper;
 import com.biyelunwen.iaas.mapper.CloudEipMapper;
+import com.biyelunwen.iaas.mapper.UserQuotaMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
@@ -24,12 +27,24 @@ public class EcsAsyncWorker {
     private final EcsCacheService ecsCacheService;
     private final CloudEipMapper cloudEipMapper;
     private final CloudNetworkClient cloudNetworkClient;
+    private final UserQuotaMapper userQuotaMapper;
+    private final UserQuotaLockManager userQuotaLockManager;
 
     public EcsAsyncWorker(CloudEcsClient cloudEcsClient,
                           CloudEcsInstanceMapper cloudEcsInstanceMapper,
                           AsyncTaskService asyncTaskService,
                           EcsCacheService ecsCacheService) {
-        this(cloudEcsClient, cloudEcsInstanceMapper, asyncTaskService, ecsCacheService, null, null);
+        this(cloudEcsClient, cloudEcsInstanceMapper, asyncTaskService, ecsCacheService, null, null, null, null);
+    }
+
+    public EcsAsyncWorker(CloudEcsClient cloudEcsClient,
+                          CloudEcsInstanceMapper cloudEcsInstanceMapper,
+                          AsyncTaskService asyncTaskService,
+                          EcsCacheService ecsCacheService,
+                          CloudEipMapper cloudEipMapper,
+                          CloudNetworkClient cloudNetworkClient) {
+        this(cloudEcsClient, cloudEcsInstanceMapper, asyncTaskService, ecsCacheService,
+                cloudEipMapper, cloudNetworkClient, null, null);
     }
 
     @Autowired
@@ -38,13 +53,17 @@ public class EcsAsyncWorker {
                           AsyncTaskService asyncTaskService,
                           EcsCacheService ecsCacheService,
                           CloudEipMapper cloudEipMapper,
-                          CloudNetworkClient cloudNetworkClient) {
+                          CloudNetworkClient cloudNetworkClient,
+                          @Autowired(required = false) UserQuotaMapper userQuotaMapper,
+                          @Autowired(required = false) UserQuotaLockManager userQuotaLockManager) {
         this.cloudEcsClient = cloudEcsClient;
         this.cloudEcsInstanceMapper = cloudEcsInstanceMapper;
         this.asyncTaskService = asyncTaskService;
         this.ecsCacheService = ecsCacheService;
         this.cloudEipMapper = cloudEipMapper;
         this.cloudNetworkClient = cloudNetworkClient;
+        this.userQuotaMapper = userQuotaMapper;
+        this.userQuotaLockManager = userQuotaLockManager != null ? userQuotaLockManager : new UserQuotaLockManager();
     }
 
     @Async("cloudTaskExecutor")
@@ -66,29 +85,7 @@ public class EcsAsyncWorker {
                 }
                 if (spec.allocateEip() && "RUNNING".equalsIgnoreCase(targetStatus)
                         && cloudNetworkClient != null && cloudEipMapper != null) {
-                    try {
-                        int bw = spec.eipBandwidthMbps() > 0 ? spec.eipBandwidthMbps() : 5;
-                        String region = StringUtils.hasText(spec.region()) ? spec.region() : "cn-north-4";
-                        CloudNetworkClient.EipAllocateOutcome eipOutcome =
-                                cloudNetworkClient.allocateEip(bw, "traffic", region);
-                        cloudNetworkClient.bindEip(eipOutcome.cloudEipId(), instance.getCloudInstanceId());
-
-                        CloudEip eip = new CloudEip();
-                        eip.setUserId(instance.getUserId());
-                        eip.setCloudEipId(eipOutcome.cloudEipId());
-                        eip.setPublicIp(eipOutcome.publicIp());
-                        eip.setBandwidthMbps(bw);
-                        eip.setChargeMode("traffic");
-                        eip.setStatus("BOUND");
-                        eip.setBoundEcsId(instance.getId());
-                        eip.setCreatedAt(now);
-                        eip.setUpdatedAt(now);
-                        cloudEipMapper.insert(eip);
-
-                        instance.setPublicIp(eipOutcome.publicIp());
-                    } catch (Exception eipEx) {
-                        log.warn("Auto-allocate/bind EIP failed for instanceId={}: {}", instanceId, eipEx.getMessage());
-                    }
+                    allocateAndBindAutoEip(instance, spec, now);
                 }
                 instance.setUpdatedAt(now);
                 cloudEcsInstanceMapper.updateById(instance);
@@ -280,6 +277,73 @@ public class EcsAsyncWorker {
         } finally {
             ecsCacheService.evictAllEcsLists();
         }
+    }
+
+    private void allocateAndBindAutoEip(CloudEcsInstance instance, CloudEcsClient.EcsCreateSpec spec, LocalDateTime now) {
+        userQuotaLockManager.runWithUserLock(instance.getUserId(), () -> {
+            if (userQuotaMapper != null) {
+                UserQuota quota = userQuotaMapper.selectByUserIdForUpdate(instance.getUserId());
+                if (quota == null) {
+                    quota = userQuotaMapper.selectOne(
+                            new LambdaQueryWrapper<UserQuota>().eq(UserQuota::getUserId, instance.getUserId())
+                    );
+                }
+                int maxEip = (quota != null && quota.getMaxEipCount() != null) ? quota.getMaxEipCount() : 2;
+                Long activeCount = cloudEipMapper.selectCount(
+                        new LambdaQueryWrapper<CloudEip>()
+                                .eq(CloudEip::getUserId, instance.getUserId())
+                                .notIn(CloudEip::getStatus, "RELEASED", "DELETED")
+                );
+                int used = activeCount != null ? activeCount.intValue() : 0;
+                if (used + 1 > maxEip) {
+                    log.warn("Skip auto-allocate EIP for instanceId={} because userId={} reached EIP quota ({}/{})",
+                            instance.getId(), instance.getUserId(), used, maxEip);
+                    return;
+                }
+            }
+
+            CloudNetworkClient.EipAllocateOutcome eipOutcome = null;
+            boolean bound = false;
+            try {
+                int bw = spec.eipBandwidthMbps() > 0 ? spec.eipBandwidthMbps() : 5;
+                String region = StringUtils.hasText(spec.region()) ? spec.region() : "cn-north-4";
+                eipOutcome = cloudNetworkClient.allocateEip(bw, "traffic", region);
+                cloudNetworkClient.bindEip(eipOutcome.cloudEipId(), instance.getCloudInstanceId());
+                bound = true;
+
+                CloudEip eip = new CloudEip();
+                eip.setUserId(instance.getUserId());
+                eip.setCloudEipId(eipOutcome.cloudEipId());
+                eip.setPublicIp(eipOutcome.publicIp());
+                eip.setBandwidthMbps(bw);
+                eip.setChargeMode("traffic");
+                eip.setStatus("BOUND");
+                eip.setBoundEcsId(instance.getId());
+                eip.setCreatedAt(now);
+                eip.setUpdatedAt(now);
+                cloudEipMapper.insert(eip);
+
+                instance.setPublicIp(eipOutcome.publicIp());
+            } catch (Exception eipEx) {
+                log.warn("Auto-allocate/bind EIP failed for instanceId={}: {}", instance.getId(), eipEx.getMessage());
+                if (eipOutcome != null && StringUtils.hasText(eipOutcome.cloudEipId())) {
+                    if (bound) {
+                        try {
+                            cloudNetworkClient.unbindEip(eipOutcome.cloudEipId());
+                        } catch (Exception unbindEx) {
+                            log.warn("Compensating unbindEip failed for cloudEipId={}: {}",
+                                    eipOutcome.cloudEipId(), unbindEx.getMessage());
+                        }
+                    }
+                    try {
+                        cloudNetworkClient.releaseEip(eipOutcome.cloudEipId());
+                    } catch (Exception releaseEx) {
+                        log.warn("Compensating releaseEip failed for cloudEipId={}: {}",
+                                eipOutcome.cloudEipId(), releaseEx.getMessage());
+                    }
+                }
+            }
+        });
     }
 
     private void rollbackStatus(Long instanceId, String previousStatus, String defaultFallback) {

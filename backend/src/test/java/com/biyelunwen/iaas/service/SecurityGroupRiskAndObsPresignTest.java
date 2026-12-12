@@ -4,13 +4,13 @@ import com.biyelunwen.iaas.cloud.MockCloudObsClient;
 import com.biyelunwen.iaas.common.BusinessException;
 import com.biyelunwen.iaas.common.ErrorCode;
 import com.biyelunwen.iaas.config.CloudProperties;
+import com.biyelunwen.iaas.config.ObsPresignProperties;
 import com.biyelunwen.iaas.entity.CloudObsBucket;
 import com.biyelunwen.iaas.entity.CloudObsObject;
 import com.biyelunwen.iaas.entity.CloudSecurityGroupRule;
 import com.biyelunwen.iaas.mapper.CloudObsBucketMapper;
 import com.biyelunwen.iaas.mapper.CloudObsObjectMapper;
 import com.biyelunwen.iaas.mapper.SysUserMapper;
-import com.biyelunwen.iaas.security.JwtProperties;
 import com.biyelunwen.iaas.security.UserContextHolder;
 import com.biyelunwen.iaas.security.UserSession;
 import com.biyelunwen.iaas.util.SecurityGroupRiskUtils;
@@ -82,12 +82,12 @@ class SecurityGroupRiskAndObsPresignTest {
     void obsPresignUrlDownloadsValidAndRejectsTamperedOrExpired() throws Exception {
         CloudProperties props = new CloudProperties();
         props.getMock().setObsStorageDir(tempDir.toString());
-        JwtProperties jwtProps = new JwtProperties();
-        jwtProps.setSecret("test-presign-secret-at-least-32-bytes-long");
+        ObsPresignProperties obsPresignProps = new ObsPresignProperties();
+        obsPresignProps.setSecret("test-obs-presign-secret-independent-key-2026");
 
         StaticListableBeanFactory bf = new StaticListableBeanFactory();
-        bf.addBean("jwtProperties", jwtProps);
-        MockCloudObsClient obsClient = new MockCloudObsClient(props, bf.getBeanProvider(JwtProperties.class));
+        bf.addBean("obsPresignProperties", obsPresignProps);
+        MockCloudObsClient obsClient = new MockCloudObsClient(props, bf.getBeanProvider(ObsPresignProperties.class));
         ObsService obsService = new ObsService(cloudObsBucketMapper, cloudObsObjectMapper, sysUserMapper, obsClient, props);
 
         obsClient.createBucket("lab-share", "cn-north-4", "STANDARD", "PRIVATE");

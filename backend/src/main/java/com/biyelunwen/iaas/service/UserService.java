@@ -24,6 +24,7 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 @Service
@@ -34,6 +35,7 @@ public class UserService {
     private final SysRoleMapper sysRoleMapper;
     private final QuotaService quotaService;
     private final BCryptPasswordEncoder passwordEncoder;
+    private final AuthService authService;
 
     public PageResult<UserVO> listUsers(long pageNum, long pageSize, String keyword, String roleCode, Integer status) {
         Map<Long, SysRole> roleMap = sysRoleMapper.selectList(null).stream()
@@ -121,12 +123,33 @@ public class UserService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "指定的角色不存在");
         }
 
+        SysRole currentRole = sysRoleMapper.selectById(user.getRoleId());
+        boolean isCurrentlyAdmin = currentRole != null && "ADMIN".equalsIgnoreCase(currentRole.getRoleCode());
+        boolean targetIsAdmin = "ADMIN".equalsIgnoreCase(role.getRoleCode());
+        if (isCurrentlyAdmin && !targetIsAdmin) {
+            Long activeAdminCount = sysUserMapper.selectCount(
+                    new LambdaQueryWrapper<SysUser>()
+                            .eq(SysUser::getRoleId, currentRole.getId())
+                            .eq(SysUser::getStatus, 1)
+            );
+            if (activeAdminCount == null || activeAdminCount <= 1) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "系统至少需要保留一名启用状态的管理员，不能将最后一个管理员降级");
+            }
+        }
+
+        boolean disabled = Integer.valueOf(0).equals(request.getStatus());
+        boolean roleChanged = !Objects.equals(user.getRoleId(), role.getId());
+
         user.setNickname(request.getNickname().trim());
         user.setEmail(StringUtils.hasText(request.getEmail()) ? request.getEmail().trim() : null);
         user.setRoleId(role.getId());
         user.setStatus(request.getStatus());
         user.setUpdatedAt(LocalDateTime.now());
         sysUserMapper.updateById(user);
+
+        if (disabled || roleChanged) {
+            authService.revokeUserTokens(id);
+        }
         return toUserVO(user, role);
     }
 
@@ -138,6 +161,7 @@ public class UserService {
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         user.setUpdatedAt(LocalDateTime.now());
         sysUserMapper.updateById(user);
+        authService.revokeUserTokens(id);
     }
 
     private UserVO toUserVO(SysUser user, SysRole role) {

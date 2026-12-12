@@ -1,3 +1,5 @@
+# 请在项目根目录执行以下命令以共享根目录 .env：
+# docker compose --env-file .env -f docker/docker-compose.yml up -d
 services:
   mysql:
     image: mysql:8.0

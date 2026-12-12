@@ -7,6 +7,7 @@ import io.jsonwebtoken.Claims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -23,6 +24,7 @@ import java.util.List;
 public class AuthInterceptor implements HandlerInterceptor {
 
     public static final String TOKEN_REDIS_PREFIX = "iaas:auth:token:";
+    public static final String USER_TOKENS_REDIS_PREFIX = "iaas:auth:user_tokens:";
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final JwtTokenProvider jwtTokenProvider;
@@ -68,6 +70,7 @@ public class AuthInterceptor implements HandlerInterceptor {
 
         String sessionJson = stringRedisTemplate.opsForValue().get(TOKEN_REDIS_PREFIX + jti);
         if (!StringUtils.hasText(sessionJson)) {
+            cleanupStaleUserTokenIndex(claims.get("userId"), jti);
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "登录会话已注销或过期");
         }
 
@@ -78,16 +81,25 @@ public class AuthInterceptor implements HandlerInterceptor {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "登录会话解析失败");
         }
         session.setJti(jti);
-        UserContextHolder.set(session);
-
         checkRoles(handlerMethod, session);
         checkPermissions(handlerMethod, session);
+        UserContextHolder.set(session);
         return true;
     }
 
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
         UserContextHolder.clear();
+    }
+
+    private void cleanupStaleUserTokenIndex(Object userIdClaim, String jti) {
+        if (userIdClaim == null || !StringUtils.hasText(jti)) {
+            return;
+        }
+        SetOperations<String, String> setOps = stringRedisTemplate.opsForSet();
+        if (setOps != null) {
+            setOps.remove(USER_TOKENS_REDIS_PREFIX + userIdClaim, jti);
+        }
     }
 
     private void checkRoles(HandlerMethod handlerMethod, UserSession session) {

@@ -81,6 +81,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -95,7 +98,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Service
@@ -130,8 +132,7 @@ public class EcsService {
     private final CloudCatalogService cloudCatalogService;
     private final CloudPricingService cloudPricingService;
     private final CloudPrivateImageMapper cloudPrivateImageMapper;
-
-    private final ConcurrentHashMap<Long, Object> userQuotaLocks = new ConcurrentHashMap<>();
+    private final UserQuotaLockManager userQuotaLockManager;
 
     public EcsService(CloudEcsInstanceMapper cloudEcsInstanceMapper,
                       UserQuotaMapper userQuotaMapper,
@@ -249,7 +250,38 @@ public class EcsService {
                 cloudKeyPairMapper, cloudVpcMapper, cloudSubnetMapper,
                 cloudSecurityGroupMapper, cloudSecurityGroupRuleMapper,
                 cloudEipMapper, cloudNetworkClient, cloudEvsVolumeMapper,
-                monitorAlertRecordMapper, sysAuditLogMapper, objectMapper, cloudCatalogService, cloudPricingService, null);
+                monitorAlertRecordMapper, sysAuditLogMapper, objectMapper, cloudCatalogService, cloudPricingService, null, null);
+    }
+
+    public EcsService(CloudEcsInstanceMapper cloudEcsInstanceMapper,
+                      UserQuotaMapper userQuotaMapper,
+                      SysUserMapper sysUserMapper,
+                      CloudEcsClient cloudEcsClient,
+                      AsyncTaskService asyncTaskService,
+                      EcsAsyncWorker ecsAsyncWorker,
+                      EcsCacheService ecsCacheService,
+                      CloudProperties cloudProperties,
+                      CloudKeyPairMapper cloudKeyPairMapper,
+                      CloudVpcMapper cloudVpcMapper,
+                      CloudSubnetMapper cloudSubnetMapper,
+                      CloudSecurityGroupMapper cloudSecurityGroupMapper,
+                      CloudSecurityGroupRuleMapper cloudSecurityGroupRuleMapper,
+                      CloudEipMapper cloudEipMapper,
+                      CloudNetworkClient cloudNetworkClient,
+                      CloudEvsVolumeMapper cloudEvsVolumeMapper,
+                      MonitorAlertRecordMapper monitorAlertRecordMapper,
+                      SysAuditLogMapper sysAuditLogMapper,
+                      ObjectMapper objectMapper,
+                      CloudCatalogService cloudCatalogService,
+                      CloudPricingService cloudPricingService,
+                      CloudPrivateImageMapper cloudPrivateImageMapper) {
+        this(cloudEcsInstanceMapper, userQuotaMapper, sysUserMapper, cloudEcsClient,
+                asyncTaskService, ecsAsyncWorker, ecsCacheService, cloudProperties,
+                cloudKeyPairMapper, cloudVpcMapper, cloudSubnetMapper,
+                cloudSecurityGroupMapper, cloudSecurityGroupRuleMapper,
+                cloudEipMapper, cloudNetworkClient, cloudEvsVolumeMapper,
+                monitorAlertRecordMapper, sysAuditLogMapper, objectMapper, cloudCatalogService, cloudPricingService,
+                cloudPrivateImageMapper, null);
     }
 
     @Autowired
@@ -274,7 +306,8 @@ public class EcsService {
                       ObjectMapper objectMapper,
                       @Autowired(required = false) CloudCatalogService cloudCatalogService,
                       @Autowired(required = false) CloudPricingService cloudPricingService,
-                      @Autowired(required = false) CloudPrivateImageMapper cloudPrivateImageMapper) {
+                      @Autowired(required = false) CloudPrivateImageMapper cloudPrivateImageMapper,
+                      @Autowired(required = false) UserQuotaLockManager userQuotaLockManager) {
         this.cloudEcsInstanceMapper = cloudEcsInstanceMapper;
         this.userQuotaMapper = userQuotaMapper;
         this.sysUserMapper = sysUserMapper;
@@ -297,6 +330,7 @@ public class EcsService {
         this.cloudCatalogService = cloudCatalogService;
         this.cloudPricingService = cloudPricingService;
         this.cloudPrivateImageMapper = cloudPrivateImageMapper;
+        this.userQuotaLockManager = userQuotaLockManager != null ? userQuotaLockManager : new UserQuotaLockManager();
     }
 
     private static ObjectMapper createDefaultMapper() {
@@ -733,6 +767,7 @@ public class EcsService {
                 .build();
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public EcsCreateResponseVO createInstance(EcsCreateRequest request) {
         HuaweiFlavorCatalog.ResolvedFlavor resolved = HuaweiFlavorCatalog.resolveForCreate(
                 request.getFlavorId(),
@@ -780,6 +815,7 @@ public class EcsService {
             }
         }
 
+        final CloudKeyPair selectedKeyPair = keyPair;
         String resolvedUserData = UserDataTemplateCatalog.resolveUserData(request.getUserData(), request.getUserDataTemplate());
         String userDataBase64 = UserDataTemplateCatalog.toBase64(resolvedUserData);
 
@@ -792,12 +828,9 @@ public class EcsService {
         boolean allocateEip = Boolean.TRUE.equals(request.getAllocateEip());
         int eipBandwidthMbps = request.getEipBandwidthMbps() != null ? request.getEipBandwidthMbps() : 5;
 
-        Object lock = userQuotaLocks.computeIfAbsent(userId, k -> new Object());
-
-        CloudEcsInstance instance;
-        CloudAsyncTask task;
-        synchronized (lock) {
-            UserQuota quota = resolveQuotaOrDefault(userId);
+        record CreatedEcsPair(CloudEcsInstance instance, CloudAsyncTask task) {}
+        CreatedEcsPair created = userQuotaLockManager.executeWithUserLock(userId, () -> {
+            UserQuota quota = resolveQuotaForUpdate(userId);
             enforceEcsQuota(userId, quota, resolved.vcpu(), resolved.memoryGb());
             if (allocateEip) {
                 enforceEipQuota(userId, quota);
@@ -818,46 +851,51 @@ public class EcsService {
             if (shutdownEnabled && shutdownHour == null) {
                 shutdownHour = Math.floorMod(defaultHour, 24);
             }
+            final boolean finalShutdownEnabled = shutdownEnabled;
+            final Integer finalShutdownHour = shutdownHour;
 
             LocalDateTime now = LocalDateTime.now();
             LocalDateTime leaseExpireAt = permanentLease ? null : now.plusHours(request.getLeaseHours());
 
-            instance = new CloudEcsInstance();
-            instance.setUserId(userId);
-            instance.setCloudInstanceId("pending-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
-            instance.setInstanceName(request.getInstanceName().trim());
-            instance.setRegion(region);
-            instance.setFlavorId(resolved.flavorId());
-            instance.setVcpu(resolved.vcpu());
-            instance.setMemoryGb(resolved.memoryGb());
-            instance.setSystemDiskGb(resolved.systemDiskGb());
-            instance.setSystemDiskType(resolved.systemDiskType());
-            instance.setImageId(effectiveImageId);
-            instance.setAuthType(authType);
-            instance.setKeypairId(keyPair != null ? keyPair.getId() : null);
-            instance.setKeypairName(keyPair != null ? keyPair.getName() : null);
-            instance.setVpcId(resolvedNetwork.vpcId());
-            instance.setSubnetId(resolvedNetwork.subnetId());
-            instance.setSecurityGroupId(resolvedNetwork.securityGroupId());
-            instance.setDeletionProtection(Boolean.TRUE.equals(request.getDeletionProtection()));
-            instance.setUserData(resolvedUserData);
-            instance.setUserDataTemplate(StringUtils.hasText(request.getUserDataTemplate()) ? request.getUserDataTemplate().trim() : null);
-            instance.setTagsJson(tagsJson);
-            instance.setStatus("CREATING");
-            instance.setAutoShutdownEnabled(shutdownEnabled ? 1 : 0);
-            instance.setAutoShutdownHour(shutdownEnabled ? shutdownHour : null);
-            instance.setLeaseExpireAt(leaseExpireAt);
-            instance.setLeaseAction(normalizedLeaseAction);
-            instance.setSavedIdleHours(0);
-            instance.setRemark(request.getRemark());
-            instance.setCreatedAt(now);
-            instance.setUpdatedAt(now);
-            cloudEcsInstanceMapper.insert(instance);
+            CloudEcsInstance inst = new CloudEcsInstance();
+            inst.setUserId(userId);
+            inst.setCloudInstanceId("pending-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+            inst.setInstanceName(request.getInstanceName().trim());
+            inst.setRegion(region);
+            inst.setFlavorId(resolved.flavorId());
+            inst.setVcpu(resolved.vcpu());
+            inst.setMemoryGb(resolved.memoryGb());
+            inst.setSystemDiskGb(resolved.systemDiskGb());
+            inst.setSystemDiskType(resolved.systemDiskType());
+            inst.setImageId(effectiveImageId);
+            inst.setAuthType(authType);
+            inst.setKeypairId(selectedKeyPair != null ? selectedKeyPair.getId() : null);
+            inst.setKeypairName(selectedKeyPair != null ? selectedKeyPair.getName() : null);
+            inst.setVpcId(resolvedNetwork.vpcId());
+            inst.setSubnetId(resolvedNetwork.subnetId());
+            inst.setSecurityGroupId(resolvedNetwork.securityGroupId());
+            inst.setDeletionProtection(Boolean.TRUE.equals(request.getDeletionProtection()));
+            inst.setUserData(resolvedUserData);
+            inst.setUserDataTemplate(StringUtils.hasText(request.getUserDataTemplate()) ? request.getUserDataTemplate().trim() : null);
+            inst.setTagsJson(tagsJson);
+            inst.setStatus("CREATING");
+            inst.setAutoShutdownEnabled(finalShutdownEnabled ? 1 : 0);
+            inst.setAutoShutdownHour(finalShutdownEnabled ? finalShutdownHour : null);
+            inst.setLeaseExpireAt(leaseExpireAt);
+            inst.setLeaseAction(normalizedLeaseAction);
+            inst.setSavedIdleHours(0);
+            inst.setRemark(request.getRemark());
+            inst.setCreatedAt(now);
+            inst.setUpdatedAt(now);
+            cloudEcsInstanceMapper.insert(inst);
 
-            task = asyncTaskService.createPendingTask(userId, "ECS", instance.getId(), "CREATE");
-        }
+            CloudAsyncTask pendingTask = asyncTaskService.createPendingTask(userId, "ECS", inst.getId(), "CREATE");
+            return new CreatedEcsPair(inst, pendingTask);
+        });
 
-        ecsCacheService.evictAllEcsLists();
+        CloudEcsInstance instance = created.instance();
+        CloudAsyncTask task = created.task();
+
         CloudEcsClient.EcsCreateSpec spec = new CloudEcsClient.EcsCreateSpec(
                 instance.getInstanceName(),
                 instance.getRegion(),
@@ -877,7 +915,21 @@ public class EcsService {
                 StringUtils.hasText(request.getAvailabilityZone()) ? request.getAvailabilityZone().trim() : null,
                 parsedTags
         );
-        ecsAsyncWorker.executeCreateEcs(task.getTaskId(), instance.getId(), spec);
+
+        Runnable dispatchAfterCommit = () -> {
+            ecsCacheService.evictAllEcsLists();
+            ecsAsyncWorker.executeCreateEcs(task.getTaskId(), instance.getId(), spec);
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatchAfterCommit.run();
+                }
+            });
+        } else {
+            dispatchAfterCommit.run();
+        }
 
         return EcsCreateResponseVO.builder()
                 .taskId(task.getTaskId())
@@ -1144,52 +1196,53 @@ public class EcsService {
         }
         String targetFlavorId = request.getTargetFlavorId().trim();
         CloudEcsInstance preCheck = requireAccessibleInstance(id);
-        Object lock = userQuotaLocks.computeIfAbsent(preCheck.getUserId(), k -> new Object());
-
-        CloudEcsInstance instance;
-        CloudAsyncTask task;
-        String previousStatus;
-        int targetVcpu;
-        int targetMemoryGb;
         String normalizedMode = StringUtils.hasText(request.getMode()) ? request.getMode().trim() : null;
 
-        synchronized (lock) {
-            instance = requireAccessibleInstance(id);
-            ensureNotTransitioning(instance);
-            if (!"STOPPED".equals(instance.getStatus())) {
+        record ResizePair(CloudEcsInstance instance, CloudAsyncTask task, String previousStatus, int targetVcpu, int targetMemoryGb) {}
+        ResizePair resized = userQuotaLockManager.executeWithUserLock(preCheck.getUserId(), () -> {
+            CloudEcsInstance inst = requireAccessibleInstance(id);
+            ensureNotTransitioning(inst);
+            if (!"STOPPED".equals(inst.getStatus())) {
                 throw new BusinessException(ErrorCode.CONFLICT,
-                        "仅已关机（STOPPED）状态的云主机支持变更规格，请先关机后再试（当前状态: " + instance.getStatus() + "）");
+                        "仅已关机（STOPPED）状态的云主机支持变更规格，请先关机后再试（当前状态: " + inst.getStatus() + "）");
             }
-            if (StringUtils.hasText(instance.getFlavorId())
-                    && instance.getFlavorId().equalsIgnoreCase(targetFlavorId)) {
+            if (StringUtils.hasText(inst.getFlavorId())
+                    && inst.getFlavorId().equalsIgnoreCase(targetFlavorId)) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "目标规格与当前规格相同，无需变更");
             }
 
             CloudEcsClient.ResizeFlavorCandidate candidate = resolveTargetResizeFlavor(
-                    instance.getCloudInstanceId(), instance.getFlavorId(), targetFlavorId);
+                    inst.getCloudInstanceId(), inst.getFlavorId(), targetFlavorId);
             if (candidate.disabled()) {
                 throw new BusinessException(ErrorCode.CONFLICT, "目标规格当前已售罄或不可用: " + targetFlavorId);
             }
-            targetVcpu = candidate.vcpu();
-            targetMemoryGb = candidate.memoryGb();
+            int tvcpu = candidate.vcpu();
+            int tmem = candidate.memoryGb();
 
-            int currentVcpu = instance.getVcpu() != null ? instance.getVcpu() : 1;
-            int currentMem = instance.getMemoryGb() != null ? instance.getMemoryGb() : 1;
-            if (targetVcpu > currentVcpu || targetMemoryGb > currentMem) {
-                UserQuota quota = resolveQuotaOrDefault(instance.getUserId());
-                QuotaUsageSnapshot usage = loadActiveQuotaUsage(instance.getUserId());
-                QuotaEvaluation eval = evaluateResizeQuota(quota, usage, currentVcpu, currentMem, targetVcpu, targetMemoryGb);
+            int currentVcpu = inst.getVcpu() != null ? inst.getVcpu() : 1;
+            int currentMem = inst.getMemoryGb() != null ? inst.getMemoryGb() : 1;
+            if (tvcpu > currentVcpu || tmem > currentMem) {
+                UserQuota quota = resolveQuotaOrDefault(inst.getUserId());
+                QuotaUsageSnapshot usage = loadActiveQuotaUsage(inst.getUserId());
+                QuotaEvaluation eval = evaluateResizeQuota(quota, usage, currentVcpu, currentMem, tvcpu, tmem);
                 if (!eval.allowed()) {
                     throw new BusinessException(ErrorCode.QUOTA_EXCEEDED, eval.reason());
                 }
             }
 
-            previousStatus = instance.getStatus();
-            instance.setStatus("RESIZING");
-            instance.setUpdatedAt(LocalDateTime.now());
-            cloudEcsInstanceMapper.updateById(instance);
-            task = asyncTaskService.createPendingTask(instance.getUserId(), "ECS", instance.getId(), "RESIZE");
-        }
+            String prev = inst.getStatus();
+            inst.setStatus("RESIZING");
+            inst.setUpdatedAt(LocalDateTime.now());
+            cloudEcsInstanceMapper.updateById(inst);
+            CloudAsyncTask pendingTask = asyncTaskService.createPendingTask(inst.getUserId(), "ECS", inst.getId(), "RESIZE");
+            return new ResizePair(inst, pendingTask, prev, tvcpu, tmem);
+        });
+
+        CloudEcsInstance instance = resized.instance();
+        CloudAsyncTask task = resized.task();
+        String previousStatus = resized.previousStatus();
+        int targetVcpu = resized.targetVcpu();
+        int targetMemoryGb = resized.targetMemoryGb();
 
         ecsCacheService.evictAllEcsLists();
         ecsAsyncWorker.executeResizeEcs(
@@ -2064,6 +2117,14 @@ public class EcsService {
                             + "GB = " + projectedMem + "GB > 上限 " + quota.getMaxMemoryGb() + "GB)");
         }
         return new QuotaEvaluation(true, null);
+    }
+
+    private UserQuota resolveQuotaForUpdate(Long userId) {
+        UserQuota quota = userQuotaMapper.selectByUserIdForUpdate(userId);
+        if (quota != null) {
+            return quota;
+        }
+        return resolveQuotaOrDefault(userId);
     }
 
     private UserQuota resolveQuotaOrDefault(Long userId) {

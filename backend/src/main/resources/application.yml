@@ -2,6 +2,10 @@ server:
   port: ${SERVER_PORT:8080}
 
 spring:
+  config:
+    import:
+      - optional:file:../.env[.properties]
+      - optional:file:.env[.properties]
   application:
     name: huawei-iaas-platform
   servlet:
@@ -30,6 +34,10 @@ mybatis-plus:
 jwt:
   secret: ${JWT_SECRET:replace-with-at-least-32-chars-random-secret-key-2026}
   expiration-seconds: ${JWT_EXPIRE_SECONDS:7200}
+
+obs:
+  presign:
+    secret: ${OBS_PRESIGN_SECRET:}
 
 cloud:
   mode: ${CLOUD_MODE:mock}
@@ -73,9 +81,22 @@ iaas:
     alert-cooldown-seconds: 300
     lease-reclaim-enabled: true
     lease-reclaim-cron: "0 0/5 * * * ?"
+  swagger:
+    enabled: ${SWAGGER_ENABLED:false}
+  security:
+    trust-proxy-headers: ${IAAS_TRUST_PROXY_HEADERS:false}
+    login-rate-limit:
+      enabled: ${LOGIN_RATE_LIMIT_ENABLED:true}
+      max-failures: ${LOGIN_MAX_FAILURES:5}
+      mock-max-failures: ${LOGIN_MOCK_MAX_FAILURES:20}
+      window-seconds: ${LOGIN_FAILURE_WINDOW_SECONDS:300}
+      lock-seconds: ${LOGIN_LOCK_SECONDS:300}
+      mock-lock-seconds: ${LOGIN_MOCK_LOCK_SECONDS:30}
 
 springdoc:
   api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
     path: /v3/api-docs
   swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}
     path: /swagger-ui.html

@@ -3,7 +3,9 @@ package com.biyelunwen.iaas.cloud;
 import com.biyelunwen.iaas.common.BusinessException;
 import com.biyelunwen.iaas.common.ErrorCode;
 import com.biyelunwen.iaas.config.CloudProperties;
-import com.biyelunwen.iaas.security.JwtProperties;
+import com.biyelunwen.iaas.config.ObsPresignProperties;
+import com.biyelunwen.iaas.config.StartupSecurityValidator;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -21,27 +23,39 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.HexFormat;
 
+@Slf4j
 @Component
 @ConditionalOnProperty(prefix = "cloud", name = "mode", havingValue = "mock", matchIfMissing = true)
 public class MockCloudObsClient implements CloudObsClient {
 
-    private static final String FALLBACK_SIGNING_SECRET = "mock-obs-presign-secret-key-2026-iaas";
-
     private final CloudProperties cloudProperties;
-    private final JwtProperties jwtProperties;
+    private final String signingSecret;
 
     public MockCloudObsClient(CloudProperties cloudProperties) {
+        this(cloudProperties, (ObsPresignProperties) null);
+    }
+
+    public MockCloudObsClient(CloudProperties cloudProperties, ObsPresignProperties obsPresignProperties) {
         this.cloudProperties = cloudProperties;
-        this.jwtProperties = null;
+        String configured = obsPresignProperties != null ? obsPresignProperties.getSecret() : null;
+        if (StartupSecurityValidator.isBlankOrPlaceholder(configured)) {
+            byte[] randomBytes = new byte[32];
+            new SecureRandom().nextBytes(randomBytes);
+            this.signingSecret = HexFormat.of().formatHex(randomBytes);
+            log.warn("【安全警告】mock 模式未配置有效的独立 OBS_PRESIGN_SECRET，已为本次启动随机生成临时预签名密钥（重启后失效），不会回退到 JWT 密钥。");
+        } else {
+            this.signingSecret = configured.trim();
+        }
     }
 
     @Autowired
-    public MockCloudObsClient(CloudProperties cloudProperties, ObjectProvider<JwtProperties> jwtPropertiesProvider) {
-        this.cloudProperties = cloudProperties;
-        this.jwtProperties = jwtPropertiesProvider != null ? jwtPropertiesProvider.getIfAvailable() : null;
+    public MockCloudObsClient(CloudProperties cloudProperties,
+                              ObjectProvider<ObsPresignProperties> obsPresignPropertiesProvider) {
+        this(cloudProperties, obsPresignPropertiesProvider != null ? obsPresignPropertiesProvider.getIfAvailable() : null);
     }
 
     @Override
@@ -167,13 +181,10 @@ public class MockCloudObsClient implements CloudObsClient {
     }
 
     private String signPresigned(Long bucketId, Long objectId, long expires) {
-        String secret = (jwtProperties != null && StringUtils.hasText(jwtProperties.getSecret()))
-                ? jwtProperties.getSecret()
-                : FALLBACK_SIGNING_SECRET;
         String payload = "obs-presign:" + bucketId + ":" + objectId + ":" + expires;
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            mac.init(new SecretKeySpec(signingSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             byte[] digest = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
         } catch (Exception ex) {

@@ -11,6 +11,9 @@ import java.util.Map;
 @Mapper
 public interface UserQuotaMapper extends BaseMapper<UserQuota> {
 
+    @Select("SELECT * FROM user_quota WHERE user_id = #{userId} FOR UPDATE")
+    UserQuota selectByUserIdForUpdate(@Param("userId") Long userId);
+
     @Select("""
             SELECT
               (SELECT COALESCE(COUNT(*), 0) FROM cloud_ecs_instance WHERE user_id = #{userId} AND status NOT IN ('DELETING', 'DELETED')) AS usedEcsCount,

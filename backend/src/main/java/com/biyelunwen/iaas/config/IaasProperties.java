@@ -14,6 +14,7 @@ public class IaasProperties {
     private CloudHttp cloudHttp = new CloudHttp();
     private CloudLog cloudLog = new CloudLog();
     private CloudSync cloudSync = new CloudSync();
+    private Security security = new Security();
 
     @Data
     public static class Cache {
@@ -57,5 +58,21 @@ public class IaasProperties {
         private long lockTtlSeconds = 300L;
         private long taskTtlSeconds = 1800L;
         private int pageSize = 100;
+    }
+
+    @Data
+    public static class Security {
+        private boolean trustProxyHeaders = false;
+        private LoginRateLimit loginRateLimit = new LoginRateLimit();
+    }
+
+    @Data
+    public static class LoginRateLimit {
+        private boolean enabled = true;
+        private int maxFailures = 5;
+        private int mockMaxFailures = 20;
+        private long windowSeconds = 300L;
+        private long lockSeconds = 300L;
+        private long mockLockSeconds = 30L;
     }
 }

@@ -34,20 +34,22 @@ pnpm -v
 Copy-Item .env.example .env
 ```
 
-关键配置项（详见 `.env.example` 与 `backend/src/main/resources/application.yml`）：
+关键配置项（详见 `.env.example` 与 `backend/src/main/resources/application.yml`，后端与 Docker Compose 共同读取根目录 `.env`）：
 
-- `CLOUD_MODE`：默认 `mock`；切换真实华为云时设为 `huaweicloud`。
+- `CLOUD_MODE`：默认 `mock`；切换真实华为云时设为 `huaweicloud`（此时 `OBS_PRESIGN_SECRET`、`JWT_SECRET`、`MYSQL_PASSWORD` 不可为公开默认值或占位值，否则拒绝启动）。
 - `JWT_SECRET`：生产环境务必替换为至少 32 字符的随机高强度密钥。
+- `OBS_PRESIGN_SECRET`：OBS 预签名独立密钥，严禁与 `JWT_SECRET` 相同；`mock` 模式留空时每次启动随机生成临时密钥。
+- `SWAGGER_ENABLED`：默认 `false`；仅当 `CLOUD_MODE=mock` 且 `SWAGGER_ENABLED=true` 时开放 `/swagger-ui.html` 与 `/v3/api-docs`。
 - `CLOUD_MOCK_ASYNC_DELAY_MS`：Mock 模式 ECS 异步创建/删除模拟延迟（默认 `1500` ms）。
 - `CLOUD_MOCK_OBS_STORAGE_DIR`：Mock OBS 本地文件根目录（默认 `./uploads/mock-obs`）。
 
 ### 2.2 启动 MySQL 8.0 与 Redis 7
 
 ```powershell
-docker compose -f docker/docker-compose.yml up -d
+docker compose --env-file .env -f docker/docker-compose.yml up -d
 ```
 
-首次启动会自动挂载 `sql/schema.sql` 至 `/docker-entrypoint-initdb.d/01-schema.sql`，完成 15 张业务/系统表建表及角色、权限、演示账号 (`admin` / `student01`)、初始配额写入。
+首次启动会自动挂载 `sql/schema.sql` 至 `/docker-entrypoint-initdb.d/01-schema.sql`，完成 24 张业务/系统表建表及角色、权限、演示账号 (`admin` / `student01`)、初始配额写入。
 
 ### 2.3 启动后端与前端
 
@@ -66,7 +68,7 @@ pnpm run dev
 访问地址：
 - 前端控制台：`http://localhost:5173`
 - 后端健康检查：`http://localhost:8080/api/v1/health`
-- Swagger / OpenAPI 文档：`http://localhost:8080/swagger-ui.html`
+- Swagger / OpenAPI 文档（默认关闭，需在 `CLOUD_MODE=mock` 下设置 `SWAGGER_ENABLED=true` 开启）：`http://localhost:8080/swagger-ui.html`
 
 ---
 
@@ -135,8 +137,8 @@ server {
 ### 4.1 重置测试数据库（清空持久化卷并重建 Seed 数据）
 
 ```powershell
-docker compose -f docker/docker-compose.yml down -v
-docker compose -f docker/docker-compose.yml up -d
+docker compose --env-file .env -f docker/docker-compose.yml down -v
+docker compose --env-file .env -f docker/docker-compose.yml up -d
 ```
 
 ### 4.2 Redis Keyspace 一览
@@ -144,6 +146,9 @@ docker compose -f docker/docker-compose.yml up -d
 | Key 前缀 / 模式 | TTL | 存储内容 | 失效/清理策略 |
 | --- | --- | --- | --- |
 | `iaas:auth:token:<jti>` | 7200s (`jwt.expiration-seconds`) | `UserSession` JSON（含角色与权限列表） | 用户退出登录主动删除 / 到期自动过期 |
+| `iaas:auth:user_tokens:<userId>` | 7200s (`jwt.expiration-seconds`) | 活跃会话 `jti` 集合（Set） | 登录刷新、登出移除；禁用/改角色/重置密码时批量吊销 |
+| `iaas:auth:login_fail:*` / `iaas:auth:login_lock:*` | 300s / 30–300s（可配置） | 登录失败次数与临时锁定标记 | 登录成功立即清零；到达阈值触发 429 临时锁定 |
+| `iaas:lock:quota:<userId>` | 15s | 用户级配额分布式锁 | EIP/ECS 配额校验与扣减完成后 Lua 原子释放 |
 | `iaas:ecs:list:<scope>:<params>` | 60s (`iaas.cache.ecs-list-ttl-seconds`) | 分页 ECS 列表 JSON 缓存 | ECS 创建/启停/重启/删除/自动关机/EIP 绑定解绑时全量主动驱逐 |
 | `iaas:task:<taskId>` | 3600s | 异步任务状态 `AsyncTaskVO` | 创建与异步终态回写覆盖 |
 | `iaas:ces:metrics:<ecsId>:<range>` | 30s (`iaas.cache.ces-metrics-ttl-seconds`) | ECS 5 项监控指标时序数据 JSON | `forceRefresh=true` 绕过或 TTL 到期过期 |
